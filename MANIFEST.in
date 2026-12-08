@@ -1,4 +1,6 @@
 include README.md
 include LICENSE
+include CHANGELOG.md
 recursive-include src/django_requestguard *.py
 include src/django_requestguard/py.typed
+recursive-include tests *.py

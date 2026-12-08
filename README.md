@@ -1,11 +1,32 @@
 # django-requestguard
 
-`django-requestguard` is a reusable Django middleware package that blocks common scanner/bot requests for sensitive paths.
+[![PyPI version](https://img.shields.io/pypi/v/django-requestguard.svg)](https://pypi.org/project/django-requestguard/)
+[![Python versions](https://img.shields.io/pypi/pyversions/django-requestguard.svg)](https://pypi.org/project/django-requestguard/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 
-It provides:
-- built-in blocked path protections (for example `/.env`, `/.ssh`, `/manage.py`)
-- support for additional JSON-driven rules (`contains`, `starts_with`)
-- automatic rule loading from S3 when each web process starts
+Lightweight, configurable request filtering middleware for Django projects.
+
+`django-requestguard` rejects common scanner requests and unwanted crawler traffic early in Django's request-processing lifecycle, reducing unnecessary application processing.
+
+## Features
+
+- Built-in protection against common sensitive file and directory requests.
+- Optional, centrally managed path rules stored in Amazon S3.
+- Opt-in user-agent filtering.
+- Case-insensitive path and user-agent matching.
+- Validated and atomic activation of remote path rules.
+- Structured logging of blocked requests.
+- No database queries or remote service calls during request filtering.
+- No database models or migrations required.
+
+The package is designed to complement existing security measures. It is not intended to replace a web application firewall (WAF), rate limiting, DDoS protection, or Django's built-in security mechanisms.
+
+## Requirements
+
+- Python 3.10 or later.
+- Django 4.2 or later.
+
+Amazon S3 configuration is optional. The package works with its built-in rules without AWS credentials or an S3 bucket.
 
 ## Installation
 
@@ -13,157 +34,156 @@ It provides:
 pip install django-requestguard
 ```
 
-For local development in this repository:
-
-```bash
-pip install -e .[dev]
-```
-
 ## Django Configuration
 
-Add the app and middleware:
+Add the application to `INSTALLED_APPS`:
 
 ```python
 INSTALLED_APPS = [
     # ...
     "django_requestguard",
 ]
+```
 
+Add the middleware near the beginning of `MIDDLEWARE`:
+
+```python
 MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "django_requestguard.middleware.BlockBotsMiddleware",
     # ...
-        "django_requestguard.middleware.BlockBotsMiddleware",
 ]
 ```
 
+Placing the middleware before session and authentication middleware allows unwanted requests to be rejected before unnecessary downstream application processing occurs.
+
+No additional configuration is required to enable the built-in path protections.
+
+## Default Behavior
+
+By default:
+
+- Built-in path protections are enabled.
+- Remote path rules are optional.
+- User-agent filtering is disabled.
+- Blocked paths return HTTP 404.
+- Blocked user agents return HTTP 403.
+
+### Built-in Path Rules
+
+The following path segments are blocked wherever they appear in the request path:
+
+| Path segment | Match type |
+|---|---|
+| `.env` | Exact |
+| `.aws` | Exact |
+| `.ssh` | Exact |
+| `.htaccess` | Exact |
+| `.htpasswd` | Exact |
+| `manage.py` | Exact |
+| `settings.py` | Exact |
+| `.env.` | Segment prefix |
+
+For example, requests for `/.env`, `/backup/.env.local`, and `/config/settings.py` are blocked.
+
+All path matching is case-insensitive. Remote rules supplement these built-in protections rather than replacing them.
+
 ## Configuration
 
-This package reads configuration from environment variables:
+Configuration values are resolved in the following order:
 
-```python
-# Required for loading rules from S3
+1. Django settings.
+2. Environment variables.
+3. Built-in defaults.
+
+This allows configuration to be managed through Django's settings module or through environment variables provided by hosting platforms such as Heroku.
+
+Collection-based settings, such as custom user-agent patterns, should be defined as Python collections in Django settings.
+
+## Optional S3 Path Rules
+
+Additional blocked-path rules can be stored in a JSON file in Amazon S3.
+
+This is particularly useful when maintaining multiple Django applications that share a common set of request-filtering rules. Rules can be maintained centrally without modifying each application's source code.
+
+### S3 Settings
+
+| Setting | Default |
+|---|---|
+| `BLOCKED_PATHS_BUCKET` | Not configured |
+| `BLOCKED_PATHS_KEY` | `django/security/blocked-paths.json` |
+| `BLOCKED_PATHS_AWS_REGION` | `us-east-2` |
+| `BLOCKED_PATHS_MAX_DOWNLOAD_BYTES` | `1048576` (1 MiB) |
+| `BLOCKED_PATHS_CONNECT_TIMEOUT` | `3` seconds |
+| `BLOCKED_PATHS_READ_TIMEOUT` | `5` seconds |
+| `BLOCKED_PATHS_AWS_ACCESS_KEY_ID` | Not configured |
+| `BLOCKED_PATHS_AWS_SECRET_ACCESS_KEY` | Not configured |
+| `BLOCKED_PATHS_AWS_SESSION_TOKEN` | Not configured |
+
+To enable remote rules, configure an S3 bucket:
+
+```bash
 BLOCKED_PATHS_BUCKET=my-security-configs
-
-# Optional (default shown)
 BLOCKED_PATHS_KEY=django/security/blocked-paths.json
 BLOCKED_PATHS_AWS_REGION=us-east-2
-BLOCKED_PATHS_CONNECT_TIMEOUT=3
-BLOCKED_PATHS_READ_TIMEOUT=5
-
-# Optional explicit credentials; if omitted boto3 default chain is used.
-BLOCKED_PATHS_AWS_ACCESS_KEY_ID=...
-BLOCKED_PATHS_AWS_SECRET_ACCESS_KEY=...
-BLOCKED_PATHS_AWS_SESSION_TOKEN=...
 ```
 
-If you deploy on Heroku, set these via config vars.
+The same values can be configured in Django settings:
 
-## Rule Loading
+```python
+BLOCKED_PATHS_BUCKET = "my-security-configs"
+BLOCKED_PATHS_KEY = "django/security/blocked-paths.json"
+BLOCKED_PATHS_AWS_REGION = "us-east-2"
+```
 
-The middleware downloads and validates the configured rules when each web
-process starts. If S3 is unavailable or the object is invalid, the process
-continues using the built-in rules. With Gunicorn, `--preload` loads the rules
-once before worker processes are forked; without it, each worker loads its own
-copy at startup.
+If package-specific AWS credentials are not provided, boto3 uses its standard credential provider chain.
 
-Rules JSON uses this shape:
+Explicit access and secret keys must be configured together. A package-specific session token requires both keys.
+
+The AWS identity used by the application should have only the permissions necessary to retrieve the configured S3 object, typically `s3:GetObject` for that object. The bucket does not need to be publicly accessible.
+
+### Rule Format
+
+The JSON configuration uses the following structure:
 
 ```json
 {
     "schema": 1,
     "rules": {
-        "contains": ["/.git/", ".sql"],
-        "starts_with": ["/private/"]
+        "contains": [
+            "/.git/",
+            ".sql"
+        ],
+        "starts_with": [
+            "/private/"
+        ]
     }
 }
 ```
 
-## Default Behavior
+Two additional rule types are supported:
 
-If no custom settings are provided:
-- built-in path block rules are active
-- additional remote rules are optional
+- `contains`: Matches a substring anywhere in the request path.
+- `starts_with`: Matches a prefix at the beginning of the request path.
 
+Patterns are normalized to lowercase, surrounding whitespace is removed, and duplicate patterns are consolidated.
 
-## Optional user-agent filtering
+These are literal string matches, not regular expressions.
 
-User-agent filtering is **disabled by default**, so upgrading does not change
-existing request behavior. To enable it:
+### Rule Validation
 
-```python
-REQUESTGUARD_BLOCK_USER_AGENTS = True
-```
+Remote configurations are validated before activation.
 
-The package includes a small curated list of unwanted crawler identifiers:
-`Bytespider`, `SemrushBot`, `ExaSearchBot`, `SEOJuice-SearchBot`,
-`RecordedFuture Global Inventory Crawler`, and `RealCyber-enricher`.
-Matching is case-insensitive and uses substrings of the user-agent header.
-User-agent headers are self-reported and are not proof of crawler identity.
+Validation includes:
 
-Optionally add patterns or exclude individual patterns:
+- Supported schema version.
+- Supported rule types.
+- Valid JSON structure.
+- String-based rule values.
+- Maximum download size.
+- Maximum of 10,000 rules per rule type.
+- Maximum pattern length of 500 characters.
 
-```python
-REQUESTGUARD_EXTRA_BLOCKED_USER_AGENTS = ["MyUnwantedCrawler"]
-REQUESTGUARD_ALLOWED_USER_AGENTS = ["semrushbot"]
-```
+If validation fails, the existing rules remain active.
 
-The allowed list removes exact patterns from the combined blocklist; it does
-**not** bypass sensitive-path rules or act as a trusted-user-agent allowlist.
-Blocked user agents receive HTTP 403; existing path rules continue to return
-HTTP 404. No remote service or database lookup is required for user-agent checks.
-
-Place `django_requestguard.middleware.BlockBotsMiddleware` near the beginning
-of `MIDDLEWARE`, ideally before session and authentication middleware, to
-reject unwanted requests before downstream application processing.
-
-## Blocked-request logging
-
-Every blocked request emits an `INFO` message to the
-`django_requestguard` Python logger. The message includes the blocking reason
-(`blocked_path` or `blocked_user_agent`), matched rule, request path, and
-HTTP status. The same fields are available as `LogRecord` attributes
-`requestguard_reason`, `requestguard_rule`, `requestguard_path`, and
-`requestguard_status` for structured logging.
-
-For example:
-
-```text
-blocked_request reason=blocked_user_agent path=/events/ rule=bytespider status=403
-```
-
-No request body, query string, IP address, cookies, or complete user-agent
-header is intentionally logged. The path itself may still contain sensitive
-values, so avoid embedding secrets in URL paths.
-
-Use Django's normal `LOGGING` configuration to route or suppress these
-messages. For example, to show them in Heroku's application logs:
-
-```python
-LOGGING = {
-    "version": 1,
-    "disable_existing_loggers": False,
-    "handlers": {
-        "console": {"class": "logging.StreamHandler"},
-    },
-    "loggers": {
-        "django_requestguard": {
-            "handlers": ["console"],
-            "level": "INFO",
-            "propagate": False,
-        },
-    },
-}
-```
-
-Merge this example into your existing `LOGGING` dictionary rather than
-replacing an application's logging configuration. Logging is observational:
-it does not change which requests are blocked or their HTTP status codes.
-
-## Running Tests
-
-```bash
-pytest
-```
-
-## License
-
-MIT
+Care should

@@ -1,16 +1,16 @@
 [build-system]
-requires = ["setuptools>=69", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "django-requestguard"
-version = "0.2.0"
+version = "0.2.1"
 description = "Configurable request filtering middleware for Django projects."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 authors = [
-  { name = "django-requestguard contributors" }
+  { name = "Donald Ushman" }
 ]
 keywords = ["django", "middleware", "security", "request-filtering"]
 classifiers = [
@@ -20,6 +20,8 @@ classifiers = [
   "Framework :: Django :: 5.0",
   "Framework :: Django :: 5.1",
   "Framework :: Django :: 5.2",
+  "Framework :: Django :: 6.0",
+  "Framework :: Django :: 6.1",
   "Intended Audience :: Developers",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
@@ -40,9 +42,10 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/donaldushman/django-requestguard.git"
-Repository = "https://github.com/donaldushman/django-requestguard.git"
+Homepage = "https://github.com/donaldushman/django-requestguard"
+Repository = "https://github.com/donaldushman/django-requestguard"
 Issues = "https://github.com/donaldushman/django-requestguard/issues"
+Changelog = "https://github.com/donaldushman/django-requestguard/blob/main/CHANGELOG.md"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
