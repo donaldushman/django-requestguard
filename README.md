@@ -186,4 +186,186 @@ Validation includes:
 
 If validation fails, the existing rules remain active.
 
-Care should
+Care should be taken when defining broad patterns, as they may also match legitimate application URLs.
+
+### Rule Loading and Updates
+
+Remote rules are downloaded when the middleware is initialized and stored in memory.
+
+With Gunicorn, `--preload` loads the application and its rules before worker processes are forked. Without preloading, workers normally load their own copies during initialization.
+
+If S3 is unavailable, credentials are invalid, or the configuration cannot be validated, the application continues using its existing rules. For a newly started process, this means the built-in rules remain active.
+
+Changes to the S3 configuration require application process reinitialization, typically through a restart or redeployment. Rules are not automatically refreshed during request processing.
+
+## Optional User-Agent Filtering
+
+User-agent filtering is disabled by default.
+
+To enable it, add the following to Django settings:
+
+```python
+REQUESTGUARD_BLOCK_USER_AGENTS = True
+```
+
+Alternatively, set the environment variable:
+
+```bash
+REQUESTGUARD_BLOCK_USER_AGENTS=true
+```
+
+The package includes a small curated list of unwanted crawler identifiers:
+
+- `Bytespider`
+- `SemrushBot`
+- `ExaSearchBot`
+- `SEOJuice-SearchBot`
+- `RecordedFuture Global Inventory Crawler`
+- `RealCyber-enricher`
+
+Matching is case-insensitive and uses substrings of the request's user-agent header.
+
+User-agent headers are self-reported and are not proof of crawler identity.
+
+### Additional Blocked User Agents
+
+Additional patterns can be configured in Django settings:
+
+```python
+REQUESTGUARD_EXTRA_BLOCKED_USER_AGENTS = [
+    "MyUnwantedCrawler",
+]
+```
+
+### Excluding Blocked Patterns
+
+Individual patterns can be removed from the combined blocklist:
+
+```python
+REQUESTGUARD_ALLOWED_USER_AGENTS = [
+    "semrushbot",
+]
+```
+
+The allowed list removes exact, normalized patterns from the combined blocklist. It does not bypass sensitive-path rules or provide a general-purpose trusted-user-agent allowlist.
+
+Both settings must contain Python collections of strings. Environment variable strings must be parsed into collections in Django settings before use.
+
+## Request Processing
+
+Requests are evaluated in the following order:
+
+1. Built-in exact path segment rules.
+2. Built-in path segment prefix rules.
+3. Additional path substring rules.
+4. Additional path prefix rules.
+5. Optional user-agent rules.
+
+The first matching rule determines the response.
+
+| Result | Behavior |
+|---|---|
+| Blocked path | HTTP 404 |
+| Blocked user agent | HTTP 403 |
+| No matching rule | Normal Django request processing |
+
+Path rules take precedence over user-agent rules.
+
+Filtering is performed locally using in-memory path rules and configured user-agent patterns. No database queries, S3 requests, or external service lookups are required by the filtering logic during normal request processing.
+
+## Blocked-Request Logging
+
+Every blocked request emits an `INFO` message to the `django_requestguard` Python logger.
+
+For example:
+
+```text
+blocked_request reason=blocked_user_agent path=/events/ rule=bytespider status=403
+```
+
+The following fields are also available as `LogRecord` attributes for structured logging:
+
+| Attribute | Description |
+|---|---|
+| `requestguard_reason` | `blocked_path` or `blocked_user_agent` |
+| `requestguard_rule` | Matched blocking rule |
+| `requestguard_path` | Request path |
+| `requestguard_status` | HTTP response status |
+
+Request bodies, query strings, IP addresses, cookies, and complete user-agent headers are not intentionally logged.
+
+The request path itself may still contain sensitive values. Applications should avoid embedding secrets in URL paths.
+
+### Logging Configuration
+
+Use Django's standard logging configuration to route or suppress blocked-request messages.
+
+For example, to include them in Heroku application logs:
+
+```python
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+        },
+    },
+    "loggers": {
+        "django_requestguard": {
+            "handlers": ["console"],
+            "level": "INFO",
+            "propagate": False,
+        },
+    },
+}
+```
+
+Merge this example into your existing `LOGGING` dictionary rather than replacing the application's logging configuration.
+
+Logging does not change which requests are blocked or their HTTP response status.
+
+## Design Philosophy
+
+`django-requestguard` is intentionally focused on a small set of responsibilities:
+
+- Reject unwanted requests before unnecessary application processing occurs.
+- Keep configuration straightforward.
+- Support centralized rule management without introducing a runtime dependency on a remote service.
+- Avoid unnecessary infrastructure and application complexity.
+- Preserve normal application behavior when optional services are unavailable.
+
+It is intended to be a lightweight component of a broader application security strategy rather than a comprehensive security platform.
+
+## Development
+
+Clone the repository and install the package with its development dependencies:
+
+```bash
+git clone https://github.com/donaldushman/django-requestguard.git
+cd django-requestguard
+
+python -m venv .venv
+source .venv/bin/activate
+
+python -m pip install -e ".[dev]"
+```
+
+### Running Tests
+
+```bash
+python -m pytest
+```
+
+The test suite covers built-in path protections, remote rule validation and loading, user-agent filtering, and blocked-request logging.
+
+## Project Links
+
+- [GitHub Repository](https://github.com/donaldushman/django-requestguard)
+- [PyPI](https://pypi.org/project/django-requestguard/)
+- [Changelog](https://github.com/donaldushman/django-requestguard/blob/main/CHANGELOG.md)
+- [Issue Tracker](https://github.com/donaldushman/django-requestguard/issues)
+
+## License
+
+Released under the MIT License. See [LICENSE](https://github.com/donaldushman/django-requestguard/blob/main/LICENSE) for details.
