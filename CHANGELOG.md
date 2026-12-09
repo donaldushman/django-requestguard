@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.2
+
+- Restore complete README documentation omitted from the initial PyPI release.
+- No changes to middleware behavior or dependencies.
+
 ## v0.2.1
 
 - First public release on PyPI.
