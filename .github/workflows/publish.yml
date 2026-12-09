@@ -1,0 +1,159 @@
+
+name: Publish to PyPI
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pypi-publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and validate distributions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install build twine
+          python -m pip install -e ".[dev]"
+
+      - name: Verify release version
+        if: github.event_name == 'release'
+        run: |
+          python - <<'PY'
+          import os
+          import tomllib
+
+          with open("pyproject.toml", "rb") as f:
+              version = tomllib.load(f)["project"]["version"]
+
+          expected_tag = f"v{version}"
+          actual_tag = os.environ["GITHUB_REF_NAME"]
+
+          if actual_tag != expected_tag:
+              raise SystemExit(
+                  f"Release tag {actual_tag} does not match "
+                  f"package version {expected_tag}"
+              )
+
+          print(f"Release version verified: {version}")
+          PY
+
+      - name: Run unit tests
+        run: python -m pytest -q
+
+      - name: Build distributions
+        run: python -m build
+
+      - name: Validate distributions
+        run: python -m twine check --strict dist/*
+
+      - name: Verify packaged README
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from email import policy
+          from email.parser import BytesParser
+          import tarfile
+          import tomllib
+          import zipfile
+
+          readme = Path("README.md").read_text().strip()
+
+          with open("pyproject.toml", "rb") as f:
+              version = tomllib.load(f)["project"]["version"]
+
+          assert readme.splitlines()[-3].strip() == "## License", (
+              "README is missing its final license section"
+          )
+
+          wheel = next(Path("dist").glob("*.whl"))
+
+          with zipfile.ZipFile(wheel) as archive:
+              metadata = next(
+                  name for name in archive.namelist()
+                  if name.endswith(".dist-info/METADATA")
+              )
+              wheel_metadata = archive.read(metadata)
+
+          sdist = next(Path("dist").glob("*.tar.gz"))
+
+          with tarfile.open(sdist) as archive:
+              metadata = next(
+                  name for name in archive.getnames()
+                  if name.count("/") == 1
+                  and name.endswith("/PKG-INFO")
+              )
+              sdist_metadata = archive.extractfile(metadata).read()
+
+          for label, raw in [
+              ("Wheel", wheel_metadata),
+              ("Source distribution", sdist_metadata),
+          ]:
+              message = BytesParser(
+                  policy=policy.default
+              ).parsebytes(raw)
+
+              description = message.get_payload().strip()
+
+              assert description == readme, (
+                  f"{label}: README mismatch"
+              )
+
+              assert message["Version"] == version, (
+                  f"{label}: version mismatch"
+              )
+
+              print(f"PASS: {label} metadata verified")
+
+          print(f"README: {len(readme.splitlines())} lines")
+          print("All distribution metadata checks passed.")
+          PY
+
+      - name: Upload distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-distributions
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish distributions to PyPI
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    environment:
+      name: pypi
+      url: https://pypi.org/project/django-requestguard/
+
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: python-distributions
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
